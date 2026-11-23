@@ -100,3 +100,65 @@ Float switches: `readSubmerged` gives `true` when the float is submerged (water 
 3. Wire it as `local_*` in the owner's config and as `remote_*` in every config that uses it
    (see `API/src/config/README.md`).
 4. Rebuild the machines whose config changed.
+
+## Non-RevPi boards (CM4 HaLow field nodes)
+
+*Planned, nothing built yet.* A custom Raspberry Pi CM4 carrier board
+([cm4_farm_halow_board](../cm4_farm_halow_board)) will replace the WiseConn field hardware. Each of
+the 11 boards drives up to 4 latching irrigation valves, reads 1 SDI-12 soil probe and counts 4
+flow-meter pulse inputs, all through an STM32 supervisor on a UART, and joins the farm over HaLow.
+
+### The public API doesn't change
+
+A node owns its devices the same way a RevPi does. Programs keep using the same `config.h` names
+and `devices.h` interfaces, so `valve_3_1` looks the same to the console, the procedures and the
+other machines whether it is a WiseConn zone on emerald-server or a valve on a field node:
+
+```
+          devices.h base class  (irrigation, soil_sensor, flow_sensor, pump, ...)
+             ▲            ▲              ▲                     ▲
+   local_* on a RevPi   local_* on a node   wiseconn_* on host_pc   remote_* everywhere else
+   (electrical_interface) (mcu_link)        (WiseConn cloud API)    (remote_link, port 47100)
+```
+
+### What gets added
+
+New `local_*` device classes that implement the existing base classes. Instead of an
+`electrical_interface` (a PiCtory variable, which only exists on a RevPi) they take the link to the
+board's MCU plus a channel or address:
+
+```cpp
+mcu_link mcu("/dev/ttyAMA3");                                    // UART3 to the STM32
+
+local_latching_irrigation local_valve_3_1(mcu, /*channel*/ 2, /*pulse_ms*/ 50);
+local_sdi12_soil_sensor   local_zone_7_soil(mcu, /*sdi12 addr*/ 0);
+local_mcu_flow_sensor     local_main_flow(mcu, /*counter*/ 1);
+
+irrigation&  valve_3_1   = local_valve_3_1;
+soil_sensor& zone_7_soil = local_zone_7_soil;
+flow_sensor& main_flow   = local_main_flow;
+```
+
+These go in a `config_node_<n>.cpp` for each node. On every other machine the node's devices are
+the existing `remote_irrigation` / `remote_soil_sensor` / `remote_flow_sensor` on a `remote_link`
+to the node, so nothing new is needed there.
+
+### Rules for the new devices
+
+- **Keep the base class the name already has.** The zones (`valve_*`, `overhead_*`,
+  `city_water_fill_valve`) are `irrigation`, so the node's valve class implements
+  `scheduleIrrigation`, `cancelIrrigation`, `cancelTopIrrigation`, `readScheduledIrrigation` and
+  `readOn`. The node keeps its bookings and runs them from its own clock, so an irrigation still
+  happens if the network is down.
+- **Never block.** `mcu_link` works like `remote_link`: a background thread talks to the STM32 and
+  caches the values, reads come from the cache, and commands are queued with a timeout. An SDI-12
+  reading takes about a second and must not stall the main loop.
+- **Meet the base class's contract.** A latching valve has no position feedback, so `readOn`
+  returns the last commanded state. A soil depth reading `-999.9999` is a failed read. Flow
+  sensors give a rolling average, like `local_flow_sensor`.
+
+### Moving a zone from WiseConn to a node
+
+Remove it from `API/src/config/wiseconn_farm_devices.cpp` and `wiseconn_remote_devices.cpp`, bind
+it as a `local_*` in the node's config, and as a `remote_*` on the node's link in every other
+config. The name and the base class stay the same, so programs using it don't change.
