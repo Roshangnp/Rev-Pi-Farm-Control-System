@@ -14,7 +14,7 @@
 // Host PC (emerald-server): serves every device it binds (the RevPis' devices,
 // passed on to their owners, and the WiseConn devices) and the RO ("ro",
 // "ro_procedure", passed on to the RO RevPi) on port 47100, like the RevPis,
-// to this machine, the two RevPis and emerald-console only (allowOnly; this machine has no firewall). Also sends an ntfy push notification when a pump VFD
+// to this machine, the two RevPis, emerald-console and the uConsole only (allowOnly; this machine has no firewall). Also sends an ntfy push notification when a pump VFD
 // alarms or the lights relay switches on (topic from ntfy_topic.txt).
 
 // This machine's one scheduler (user space schedules tasks on it). A global, so
@@ -84,11 +84,13 @@ void updateAlarm(vfd_alarm& a, clock_type::time_point now, ntfy_notifier& notifi
 int main() {
     attachAllInterfaces();
 
-    // All interfaces, but only this machine, the two RevPis and emerald-console
-    // (192.168.1.22, the console-only PC) may connect: emerald has no firewall, and
+    // All interfaces, but only this machine, the two RevPis, emerald-console
+    // (192.168.1.22, the console-only PC) and the uConsole (192.168.1.23, a
+    // handheld console like emerald-console) may connect: emerald has no firewall, and
     // this serves real irrigations (WiseConn, the WiseConn procedures)
     line_server server;   // drops clients idle 20 s
-    server.allowOnly({"127.0.0.1", "192.168.1.20", "192.168.1.21", "192.168.1.22"});
+    server.allowOnly({"127.0.0.1", "192.168.1.20", "192.168.1.21", "192.168.1.22",
+                      "192.168.1.23"});
     if (!addLocalDevices(server)) {
         std::fprintf(stderr, "Device server failed to start\n");
         return 1;
